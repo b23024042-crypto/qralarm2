@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>QRアラーム</title>
+    <title>固定QRアラーム</title>
     <script src="https://unpkg.com/html5-qrcode"></script>
     <style>
         :root {
@@ -14,23 +14,9 @@
             --text-color: #1f2937;
         }
 
-        * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-            font-family: 'Helvetica Neue', Arial, sans-serif;
-        }
-
-        body {
-            background-color: var(--bg-color);
-            color: var(--text-color);
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            min-height: 100vh;
-            padding: 20px;
-        }
-
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Helvetica Neue', Arial, sans-serif; }
+        body { background-color: var(--bg-color); color: var(--text-color); display: flex; justify-content: center; align-items: center; min-height: 100vh; padding: 20px; }
+        
         .container {
             background: var(--card-bg);
             padding: 30px;
@@ -42,7 +28,6 @@
             transition: all 0.3s ease;
         }
 
-        /* アラーム鳴動中の不穏な演出 */
         .container.alarming {
             animation: pulse 1s infinite alternate;
             border: 2px solid var(--danger-color);
@@ -53,28 +38,16 @@
             100% { transform: scale(1.02); box-shadow: 0 10px 30px rgba(239, 68, 68, 0.4); }
         }
 
-        h1 {
-            font-size: 1.8rem;
-            margin-bottom: 20px;
-            color: var(--primary-color);
-        }
-
-        .time-display {
-            font-size: 3rem;
-            font-weight: bold;
-            margin-bottom: 20px;
-            letter-spacing: 1px;
-        }
-
-        .control-group {
-            margin-bottom: 20px;
-        }
-
+        h1 { font-size: 1.8rem; margin-bottom: 20px; color: var(--primary-color); }
+        .time-display { font-size: 3rem; font-weight: bold; margin-bottom: 20px; letter-spacing: 1px; }
+        .control-group { margin-bottom: 20px; text-align: left; }
+        
         label {
             display: block;
             margin-bottom: 8px;
             font-weight: bold;
             font-size: 0.9rem;
+            color: #4b5563;
         }
 
         input[type="time"] {
@@ -86,10 +59,7 @@
             outline: none;
             text-align: center;
         }
-
-        input[type="time"]:focus {
-            border-color: var(--primary-color);
-        }
+        input:focus { border-color: var(--primary-color); }
 
         button {
             width: 100%;
@@ -101,44 +71,23 @@
             border: none;
             border-radius: 8px;
             cursor: pointer;
-            transition: background 0.2s;
         }
+        button:disabled {
+            background-color: #9ca3af;
+            cursor: not-allowed;
+        }
+        button:hover:not(:disabled) { background-color: #4338ca; }
+        button.cancel { background-color: #6b7280; margin-top: 15px; }
 
-        button:hover {
-            background-color: #4338ca;
-        }
-
-        button.cancel {
-            background-color: #6b7280;
-            margin-top: 10px;
-        }
-
-        /* カメラ領域のレスポンシブ設定 */
-        #reader {
-            width: 100%;
-            margin-top: 20px;
-            border-radius: 8px;
-            overflow: hidden;
-            display: none;
-        }
-
-        .status-text {
-            margin-top: 15px;
-            font-size: 0.95rem;
-            font-weight: bold;
-        }
-        
-        .info-text {
-            font-size: 0.8rem;
-            color: #6b7280;
-            margin-top: 15px;
-        }
+        #reader { width: 100%; margin-top: 20px; border-radius: 8px; overflow: hidden; display: none; }
+        .status-text { margin-top: 15px; font-size: 1rem; font-weight: bold; }
+        .system-status { font-size: 0.8rem; color: #6b7280; margin-top: 10px; }
     </style>
 </head>
 <body>
 
 <div class="container" id="appContainer">
-    <h1 id="title">QR Alarm</h1>
+    <h1>QR Alarm Pro</h1>
     <div class="time-display" id="clock">00:00:00</div>
 
     <div id="setupMode">
@@ -146,8 +95,8 @@
             <label for="alarmTime">アラーム時刻を設定</label>
             <input type="time" id="alarmTime" required>
         </div>
-        <button id="setBtn">アラームをセットする</button>
-        <p class="info-text">※解除には適当な「QRコード」が必要です（商品パッケージ等でOK）</p>
+        <button id="setBtn" disabled>ライブラリ読み込み中...</button>
+        <div class="system-status" id="systemStatus">QRコード画像（qr.jpg）を解析中...</div>
     </div>
 
     <div id="activeMode" style="display: none;">
@@ -157,24 +106,27 @@
     </div>
 </div>
 
+<audio id="alarmAudio" src="alarm.mp3" loop preload="auto"></audio>
+
 <script>
-    let alarmTimer = null;
     let targetTime = null;
-    let audioCtx = null;
-    let oscillator = null;
+    let targetQRKey = "";
     let isAlarming = false;
     let html5QrcodeScanner = null;
 
     const clockEl = document.getElementById('clock');
     const alarmTimeEl = document.getElementById('alarmTime');
+    const alarmAudioEl = document.getElementById('alarmAudio');
+    
     const setBtn = document.getElementById('setBtn');
     const cancelBtn = document.getElementById('cancelBtn');
     const setupModeEl = document.getElementById('setupMode');
     const activeModeEl = document.getElementById('activeMode');
     const statusMessageEl = document.getElementById('statusMessage');
+    const systemStatusEl = document.getElementById('systemStatus');
     const appContainer = document.getElementById('appContainer');
 
-    // 現在時刻のリアルタイム更新
+    // 時計のリアルタイム更新
     function updateClock() {
         const now = new Date();
         const hrs = String(now.getHours()).padStart(2, '0');
@@ -182,7 +134,6 @@
         const secs = String(now.getSeconds()).padStart(2, '0');
         clockEl.textContent = `${hrs}:${mins}:${secs}`;
 
-        // アラーム判定
         if (targetTime && `${hrs}:${mins}` === targetTime && !isAlarming) {
             triggerAlarm();
         }
@@ -190,111 +141,113 @@
     setInterval(updateClock, 1000);
     updateClock();
 
-    // デフォルト値を現在の時刻の1分後に設定
+    // デフォルト時刻を1分後に設定
     const now = new Date();
     alarmTimeEl.value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes() + 1).padStart(2, '0')}`;
 
-    // アラームセット
-    setBtn.addEventListener('click', () => {
-        if (!alarmTimeEl.value) return alert('時刻を入力してください');
+    // 起動時処理：同じ階層にある「qr.jpg」を読み込んで、自動で正解テキストを取得する
+    window.addEventListener('DOMContentLoaded', () => {
+        const html5QrCode = new Html5Qrcode("reader");
         
-        targetTime = alarmTimeEl.value;
-        setupModeEl.style.display = 'none';
-        activeModeEl.style.display = 'block';
-        statusMessageEl.textContent = `${targetTime} にアラームをセットしました`;
-        statusMessageEl.style.color = '#059669';
-
-        // iOS/Android対策：ユーザーアクション時にAudioContextを初期化
-        if (!audioCtx) {
-            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        }
+        // qr.jpgのファイルを擬似的にロードして解析
+        fetch('qr.jpg')
+            .then(res => {
+                if(!res.ok) throw new Error("qr.jpg が見つかりません。同じフォルダに配置してください。");
+                return res.blob();
+            })
+            .then(blob => {
+                const file = new File([blob], "qr.jpg", { type: "image/jpeg" });
+                // 画像からQRコードを解析
+                return html5QrCode.scanFile(file, true);
+            })
+            .then(decodedText => {
+                targetQRKey = decodedText.trim();
+                systemStatusEl.textContent = "✅ qr.jpg と alarm.mp3 の準備が完了しました";
+                systemStatusEl.style.color = "#059669";
+                setBtn.disabled = false;
+                setBtn.textContent = "アラームをセットする";
+            })
+            .catch(err => {
+                console.error(err);
+                systemStatusEl.textContent = "❌ エラー: 同一階層に「qr.jpg」が必要です。";
+                systemStatusEl.style.color = "var(--danger-color)";
+                setBtn.textContent = "エラーのためセット不可";
+            });
     });
 
-    // アラーム発生
+    // アラームセット
+    setBtn.addEventListener('click', () => {
+        if (!alarmTimeEl.value) return alert('時刻を設定してください');
+        if (!targetQRKey) return alert('QRコードの初期化が完了していません');
+        
+        targetTime = alarmTimeEl.value;
+
+        setupModeEl.style.display = 'none';
+        activeModeEl.style.display = 'block';
+        statusMessageEl.textContent = `${targetTime} にアラームを設定しました`;
+        statusMessageEl.style.color = '#059669';
+
+        // スマホの音声再生制限を解除（空再生）
+        alarmAudioEl.play().then(() => alarmAudioEl.pause()).catch(() => {});
+    });
+
+    // アラーム発動
     function triggerAlarm() {
         isAlarming = true;
-        statusMessageEl.textContent = "＼ QRコードをスキャンして停止！ ／";
+        statusMessageEl.textContent = "＼ 設定したQRコードをスキャンしてください ／";
         statusMessageEl.style.color = "var(--danger-color)";
         appContainer.classList.add('alarming');
-        cancelBtn.style.display = 'none'; // 鳴り出したら通常キャンセル不可
+        cancelBtn.style.display = 'none'; 
 
-        // 音を鳴らす（ビープ音のループ）
-        startAudio();
+        // alarm.mp3 を再生
+        alarmAudioEl.play().catch(err => {
+            console.error("音声の再生に失敗しました:", err);
+            alert("アラーム時間です！（ブラウザが音声をブロックした可能性があります。画面をタップしてください）");
+        });
 
         // カメラ起動
         document.getElementById('reader').style.display = 'block';
         startCamera();
     }
 
-    // Web Audio API によるアラーム音生成
-    function startAudio() {
-        if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        
-        oscillator = audioCtx.createOscillator();
-        const gainNode = audioCtx.createGain();
-        
-        oscillator.type = 'sawtooth'; // 結構うるさい波形
-        oscillator.frequency.setValueAtTime(880, audioCtx.currentTime); // A5ノート（高音）
-        
-        // ピピピピという断続音を作る
-        gainNode.gain.setValueAtTime(1, audioCtx.currentTime);
-        
-        oscillator.connect(gainNode);
-        gainNode.connect(audioCtx.destination);
-        oscillator.start();
-        
-        // 音を周期的にオン・オフするタイマー
-        alarmTimer = setInterval(() => {
-            if (audioCtx.state === 'suspended') {
-                audioCtx.resume();
-            }
-            // 簡易的な音量アップダウン
-            gainNode.gain.setValueAtTime(gainNode.gain.value === 0 ? 1 : 0, audioCtx.currentTime);
-        }, 150);
-    }
-
     function stopAudio() {
-        if (oscillator) {
-            oscillator.stop();
-            oscillator.disconnect();
-        }
-        if (alarmTimer) {
-            clearInterval(alarmTimer);
-        }
+        alarmAudioEl.pause();
+        alarmAudioEl.currentTime = 0;
         isAlarming = false;
     }
 
-    // カメラとQRコードのスキャン開始
     function startCamera() {
         html5QrcodeScanner = new Html5Qrcode("reader");
         const config = { fps: 10, qrbox: { width: 250, height: 250 } };
-
-        // 背面カメラ優先で起動
         html5QrcodeScanner.start(
             { facingMode: "environment" },
             config,
             onScanSuccess
-        ).catch(err => {
-            console.error("カメラ起動エラー:", err);
-            // PCなど背面カメラがない場合はデフォルトカメラ
+        ).catch(() => {
             html5QrcodeScanner.start({ facingMode: "user" }, config, onScanSuccess);
         });
     }
 
-    // QRコード検知時の処理（どんなQRコードでも反応します）
-    function onScanSuccess(decodedText, decodedResult) {
-        // アラーム停止処理
-        stopAudio();
-        if (html5QrcodeScanner) {
-            html5QrcodeScanner.stop().then(() => {
-                document.getElementById('reader').style.display = 'none';
-                resetUI();
-                alert("おはようございます！アラームを解除しました。");
-            });
+    // カメラでQRコードが検知されたときの判定
+    function onScanSuccess(decodedText) {
+        // カメラで読み取った文字と、qr.jpgから読み取った文字が一致したら解除
+        if (decodedText.trim() === targetQRKey) {
+            stopAudio();
+            if (html5QrcodeScanner) {
+                html5QrcodeScanner.stop().then(() => {
+                    document.getElementById('reader').style.display = 'none';
+                    resetUI();
+                    alert("おはようございます！アラームを解除しました。");
+                });
+            }
+        } else {
+            statusMessageEl.textContent = "❌ 登録されたQRコードではありません！";
+            setTimeout(() => {
+                if(isAlarming) statusMessageEl.textContent = "＼ 設定したQRコードをスキャンしてください ／";
+            }, 2000);
         }
     }
 
-    // UIの初期化
     function resetUI() {
         targetTime = null;
         appContainer.classList.remove('alarming');
@@ -303,10 +256,7 @@
         cancelBtn.style.display = 'block';
     }
 
-    // キャンセルボタン
-    cancelBtn.addEventListener('click', () => {
-        resetUI();
-    });
+    cancelBtn.addEventListener('click', resetUI);
 </script>
 
 </body>
